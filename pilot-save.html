@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Save MenuChoice</title>
+  </head>
+  <body>
+    <script>
+      "use strict";
+      const originQ = "https://washu.qualtrics.com";
+      const api = "https://menu-choice-study-yulin.robednectarine32.chatgpt.site/api/";
+      const send = (type) => window.parent.postMessage({ type }, originQ);
+      let busy = false,
+        done = false,
+        token = "",
+        offset = 0;
+      async function post(path, payload) {
+        const r = await fetch(api + path, {
+          method: "POST",
+          credentials: "omit",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!r.ok) throw Error("Retry");
+        return r.json();
+      }
+      window.addEventListener("message", async (e) => {
+        if (
+          e.origin !== originQ ||
+          e.source !== window.parent ||
+          e.data?.type !== "mc-submit" ||
+          busy
+        )
+          return;
+        const { id, rows } = e.data;
+        if (done) return send("mc-saved");
+        if (
+          !/^[a-f0-9]{32}$/.test(id) ||
+          !Array.isArray(rows) ||
+          !rows.length ||
+          !rows.every((r, i) => r.seq === i + 1)
+        )
+          return send("mc-failed");
+        busy = true;
+        try {
+          // This random study code is independent of the join ID and never travels back to Qualtrics.
+          if (!token)
+            token = (
+              await post("sessions", { studyCode: "MC_" + crypto.randomUUID() })
+            ).token;
+          if (rows.at(-1).action !== "end")
+            rows.push({
+              ...rows.at(-1),
+              seq: rows.length + 1,
+              ms: 0,
+              scroll: 0,
+              action: "end",
+              detail: {},
+            });
+          for (const r of rows)
+            if (r.seq === 1 || r.action === "order" || r.action === "end")
+              r.detail = {
+                ...r.detail,
+                pilotId: id,
+                source: "MenuChoice-1228",
+              };
+          while (offset < rows.length) {
+            const batch = rows.slice(offset, offset + 50);
+            await post("events", { token, rows: batch });
+            offset += batch.length;
+          }
+          done = true;
+          send("mc-saved");
+        } catch {
+          send("mc-failed");
+        } finally {
+          busy = false;
+        }
+      });
+      if (window.parent !== window) send("mc-save-ready");
+    </script>
+  </body>
+</html>
